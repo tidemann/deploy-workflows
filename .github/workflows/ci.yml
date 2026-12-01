@@ -43,6 +43,36 @@ jobs:
           tar -xzf actionlint.tar.gz actionlint
           ./actionlint -color
 
+      # v1 callers rely on these defaults; changing one is a v2 change. A public
+      # site that forgets public-health-check must still get the public check.
+      - name: Calling contract is unchanged
+        run: |
+          set -euo pipefail
+          wf=.github/workflows/build-and-deploy.yml
+          q() { yq -r ".on.workflow_call.inputs.\"$1\".$2" "$wf"; }
+          fail=0
+          expect() { # input field want
+            got="$(q "$1" "$2")"
+            if [ "$got" != "$3" ]; then
+              echo "::error::input $1: $2 is '$got', want '$3'"
+              fail=1
+            fi
+          }
+          expect public-health-check type boolean
+          expect public-health-check default true
+          expect verify-forced-command default false
+          expect app-name required true
+          # The public check runs on the flag, and the inputs check guards an
+          # empty site-host when it is on.
+          for step in 'Verify https://<site-host>/healthz' 'Check the inputs'; do
+            cond="$(yq -r ".jobs.deploy.steps[] | select(.name == \"$step\") | .if" "$wf")"
+            if [ "$cond" != "inputs.public-health-check" ]; then
+              echo "::error::step '$step' has if: '$cond', want 'inputs.public-health-check'"
+              fail=1
+            fi
+          done
+          exit "$fail"
+
       # A calling repo pins @v1. If someone adds a third-party action without a
       # SHA, every caller silently follows a moving reference.
       - name: Third-party actions are pinned by SHA

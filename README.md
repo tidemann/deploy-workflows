@@ -104,7 +104,8 @@ every site repository, so joining a new site needs no extra secret.
 | Input           | Required | Default                    | Meaning                                                            |
 | --------------- | -------- | -------------------------- | ------------------------------------------------------------------ |
 | `app-name`      | yes      | —                          | Short site name. Image name, compose service and container name, default remote directory and deploy script, concurrency group. |
-| `site-host`     | yes      | —                          | Public hostname, no scheme. Checked over HTTPS at the end.          |
+| `site-host`     | yes, unless `public-health-check` is `false` | —  | Public hostname, no scheme. Checked over HTTPS at the end.          |
+| `public-health-check` | no | `true`                     | Check `https://<site-host>/healthz` at the end. Set `false` only for an internal service with no public address (see [Internal services](#internal-services)). |
 | `remote-dir`    | no       | `/srv/apps/<app-name>/infra` | Directory on the server holding the compose file.                 |
 | `deploy-script` | no       | `/srv/apps/<app-name>/deploy.sh` | The forced command on the site's key; reads a compose file on stdin, installs it, pulls, recreates and gates on health. |
 | `compose-file`  | no       | `infra/docker-compose.yml` | Path to the compose file in the calling repository.                 |
@@ -125,7 +126,8 @@ All three are required, and all three are what `agent-deploy-key` mints and sets
 ### What the calling repository must provide
 
 1. A `Dockerfile` at the repository root that builds a container serving
-   `GET /healthz` with the body `ok` on port 80.
+   `GET /healthz` with the body `ok` on port 80 (or on the port set with
+   `agent-deploy-script --health <app-name> <port>` on the host).
 2. A compose file (default `infra/docker-compose.yml`) that:
    - names the image `${IMAGE}` — this workflow renders the pushed image into
      the file before sending it, so the tag stays immutable and per-commit
@@ -172,7 +174,7 @@ makes two publishers race for one tag. Keep CI's build as a smoke test with
    container does not answer, which fails the job. Its output names the previous
    image, which is the rollback anchor.
 4. **Check `https://<site-host>/healthz`** for `200 ok` over valid TLS. A green
-   container is not a finished deploy.
+   container is not a finished deploy. Skipped with `public-health-check: false`.
 5. **Prove the key is forced** (only with `verify-forced-command: true`): with
    the site key in hand, attempt `id`, a read of another site's compose file
    (see `verify-other-site-path`), and an `scp` — each must be refused, or the
@@ -180,6 +182,26 @@ makes two publishers race for one tag. Keep CI's build as a smoke test with
    is verified on every deploy, not once.
 6. **Write a step summary** naming the image, its digest, the remote path, the
    deploy script, the public health URL and the previous image.
+
+### Internal services
+
+A service that only other containers call (for example `ai-st44`, reached as
+`http://ai-st44:8080` on the Docker network) has no nginx site, no certificate
+and no published port, so there is no public URL to check. Call the workflow
+with `public-health-check: false` and leave out `site-host`:
+
+```yaml
+    uses: tidemann/deploy-workflows/.github/workflows/build-and-deploy.yml@v1
+    with:
+      app-name: ai-st44
+      public-health-check: false
+    secrets: inherit
+```
+
+The deploy is still gated: the host's `deploy.sh` checks the container's own
+`/healthz` and fails the run if it does not answer. If the container does not
+listen on port 80, point that gate at its real port once, on the host:
+`sudo agent-deploy-script --health <app-name> <port>`.
 
 ### Rolling back
 
