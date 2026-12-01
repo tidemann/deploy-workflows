@@ -48,9 +48,20 @@ on:
       site-host:
         description: >-
           Public hostname the site must answer on, without scheme.
-          Example: food.st44.no.
-        required: true
+          Example: food.st44.no. Required unless public-health-check is false.
+        required: false
         type: string
+        default: ""
+      public-health-check:
+        description: >-
+          When true (the default), the deploy ends by checking
+          https://<site-host>/healthz for 200 ok over valid TLS. Set false only
+          for an internal service with no public address (no nginx site, no
+          published port); the host's deploy.sh still gates the deploy on the
+          container's own health.
+        required: false
+        type: boolean
+        default: true
       remote-dir:
         description: >-
           Directory on the server that holds the compose file.
@@ -167,7 +178,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy:
-    name: Deploy to ${{ inputs.site-host }}
+    name: Deploy to ${{ inputs.site-host || inputs.app-name }}
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -179,6 +190,17 @@ jobs:
       COMPOSE_FILE_PATH: ${{ inputs.compose-file }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      # Fail before touching the server: a public site with no hostname would
+      # deploy and then have nothing to check.
+      - name: Check the inputs
+        if: inputs.public-health-check
+        run: |
+          set -euo pipefail
+          if [ -z "${SITE_HOST}" ]; then
+            echo "::error::site-host is required unless public-health-check is false"
+            exit 1
+          fi
 
       - name: Resolve the remote paths
         run: |
@@ -251,8 +273,11 @@ jobs:
           fi
 
       # Only true once the proxy has a vhost and a valid certificate for the
-      # hostname. A green container is not a finished deploy.
+      # hostname. A green container is not a finished deploy. Skipped only for
+      # an internal service (public-health-check: false), which has no public
+      # address; deploy.sh's internal gate above is then the whole check.
       - name: Verify https://<site-host>/healthz
+        if: inputs.public-health-check
         run: |
           set -euo pipefail
           for i in $(seq 1 30); do
@@ -324,7 +349,11 @@ jobs:
             echo "- Digest: \`${{ needs.build.outputs.digest }}\`"
             echo "- Remote path: \`${REMOTE_DIR}\`"
             echo "- Deploy script (forced command): \`${DEPLOY_SCRIPT}\`"
-            echo "- Public health check: https://${SITE_HOST}/healthz"
+            if [ "${{ inputs.public-health-check }}" = "true" ]; then
+              echo "- Public health check: https://${SITE_HOST}/healthz"
+            else
+              echo "- Public health check: off (internal service; deploy.sh gate only)"
+            fi
             echo "- Previous image (rollback anchor):"
             echo '```'
             grep '^previous-image:' deploy.log 2>/dev/null || echo 'previous-image: unknown (the deploy did not get that far)'
