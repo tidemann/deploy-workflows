@@ -172,7 +172,8 @@ makes two publishers race for one tag. Keep CI's build as a smoke test with
    the previous one as `docker-compose.yml.prev`, pulls, recreates, prints the
    container state, and runs the internal health gate — exiting non-zero if the
    container does not answer, which fails the job. Its output names the previous
-   image, which is the rollback anchor.
+   image, which is the rollback anchor. The ssh call is cut off after 14
+   minutes, so a stalled pull fails the run instead of hanging it.
 4. **Check `https://<site-host>/healthz`** for `200 ok` over valid TLS. A green
    container is not a finished deploy. Skipped with `public-health-check: false`.
 5. **Prove the key is forced** (only with `verify-forced-command: true`): with
