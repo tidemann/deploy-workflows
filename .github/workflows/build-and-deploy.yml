@@ -262,12 +262,22 @@ jobs:
       # container state and runs the health gate. It exits non-zero if the
       # container does not answer, which fails this job. Its output names the
       # image it replaced — that is the rollback anchor.
+      #
+      # A stalled deploy must fail, not hang (ST-3500: a slow image pull held a
+      # run for 27 minutes). `timeout` ends the ssh call after 14 minutes so the
+      # error below still prints; timeout-minutes is the backstop.
       - name: Deploy
+        timeout-minutes: 15
         run: |
           set -euo pipefail
+          rc=0
           # SC2029: the expansion is meant to happen here, on the runner.
           # shellcheck disable=SC2029
-          if ! ssh deploy-target "${DEPLOY_SCRIPT}" < deploy-compose.yml | tee deploy.log; then
+          timeout 14m ssh deploy-target "${DEPLOY_SCRIPT}" < deploy-compose.yml | tee deploy.log || rc=$?
+          if [ "$rc" -eq 124 ]; then
+            echo "::error::the deploy did not finish within 14 minutes — see the log above for the step it stalled in"
+            exit 1
+          elif [ "$rc" -ne 0 ]; then
             echo "::error::the deploy script on the host failed — see the log above"
             exit 1
           fi
