@@ -62,6 +62,8 @@ jobs:
           expect public-health-check default true
           expect verify-forced-command default false
           expect app-name required true
+          expect deploy-timeout-minutes default 15
+          expect upload-deploy-log default false
           # The public check runs on the flag, and the inputs check guards an
           # empty site-host when it is on.
           for step in 'Verify https://<site-host>/healthz' 'Check the inputs'; do

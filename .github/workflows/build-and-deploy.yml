@@ -109,6 +109,23 @@ on:
         required: false
         type: string
         default: ""
+      deploy-timeout-minutes:
+        description: >-
+          Minutes the Deploy step may take; the ssh call ends one minute
+          earlier so the error still prints. Raise it only for a site whose
+          deploy.sh runs a gate first (pt-st44, ST-3805: a QA deploy and its
+          journey tests before the live deploy).
+        required: false
+        type: number
+        default: 15
+      upload-deploy-log:
+        description: >-
+          When true, keep the deploy log (everything deploy.sh printed) as the
+          run artifact deploy-log, whatever the result. For a gate whose test
+          output, for example recordings, is needed after the run.
+        required: false
+        type: boolean
+        default: false
     secrets:
       DEPLOY_KEY:
         description: Private SSH key for the deploy user on the server.
@@ -264,23 +281,37 @@ jobs:
       # image it replaced — that is the rollback anchor.
       #
       # A stalled deploy must fail, not hang (ST-3500: a slow image pull held a
-      # run for 27 minutes). `timeout` ends the ssh call after 14 minutes so the
-      # error below still prints; timeout-minutes is the backstop.
+      # run for 27 minutes). `timeout` ends the ssh call a minute before the
+      # step's limit (14 of the default 15) so the error below still prints;
+      # timeout-minutes is the backstop.
       - name: Deploy
-        timeout-minutes: 15
+        timeout-minutes: ${{ inputs.deploy-timeout-minutes }}
+        env:
+          SSH_MINUTES: ${{ inputs.deploy-timeout-minutes }}
         run: |
           set -euo pipefail
+          minutes=$((SSH_MINUTES - 1))
+          [ "$minutes" -ge 1 ] || minutes=1
           rc=0
           # SC2029: the expansion is meant to happen here, on the runner.
           # shellcheck disable=SC2029
-          timeout 14m ssh deploy-target "${DEPLOY_SCRIPT}" < deploy-compose.yml | tee deploy.log || rc=$?
+          timeout "${minutes}m" ssh deploy-target "${DEPLOY_SCRIPT}" < deploy-compose.yml | tee deploy.log || rc=$?
           if [ "$rc" -eq 124 ]; then
-            echo "::error::the deploy did not finish within 14 minutes — see the log above for the step it stalled in"
+            echo "::error::the deploy did not finish within ${minutes} minutes — see the log above for the step it stalled in"
             exit 1
           elif [ "$rc" -ne 0 ]; then
             echo "::error::the deploy script on the host failed — see the log above"
             exit 1
           fi
+
+      - name: Keep the deploy log
+        if: always() && inputs.upload-deploy-log
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-log
+          path: deploy.log
+          if-no-files-found: warn
+          retention-days: 30
 
       # Only true once the proxy has a vhost and a valid certificate for the
       # hostname. A green container is not a finished deploy. Skipped only for
