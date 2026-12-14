@@ -112,6 +112,8 @@ every site repository, so joining a new site needs no extra secret.
 | `image-tag`     | no       | the commit SHA             | Tag to publish and deploy. Override only for a deliberate re-tag.   |
 | `verify-forced-command` | no | `false`              | After deploying, use the site key to prove it is really forced to `deploy.sh`: a shell command, a read of another site's compose, and an `scp` must all be refused. Fails the run if any succeeds. Switch on only after the site's key has been re-minted with the forced command. |
 | `verify-other-site-path` | no | (empty)              | When `verify-forced-command` is true, the path on the server whose read must be refused — another site's compose file, the cross-site case a leaked key must not reach. |
+| `deploy-timeout-minutes` | no | `15`                 | Minutes the Deploy step may take (the ssh call ends one minute earlier). Raise only for a site whose `deploy.sh` runs a gate first (pt-st44: QA deploy + journey tests, ST-3805). |
+| `upload-deploy-log` | no   | `false`                    | Keep everything `deploy.sh` printed as the run artifact `deploy-log`, green or red (a gate's test output, ST-3805). |
 
 ### Secrets
 
